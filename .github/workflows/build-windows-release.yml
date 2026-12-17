@@ -69,15 +69,21 @@ jobs:
           GITLAB_DEPLOY_TOKEN: ${{ secrets.GITLAB_DEPLOY_TOKEN }}
           SOURCE_REF: ${{ steps.params.outputs.source_ref }}
         run: |
-          if (-not $env:GITLAB_REPO_URL -or -not $env:GITLAB_DEPLOY_USER -or -not $env:GITLAB_DEPLOY_TOKEN) {
+          $repoUrl = if ($env:GITLAB_REPO_URL) { $env:GITLAB_REPO_URL.Trim() } else { "" }
+          $deployUser = if ($env:GITLAB_DEPLOY_USER) { $env:GITLAB_DEPLOY_USER.Trim() } else { "" }
+          $deployToken = if ($env:GITLAB_DEPLOY_TOKEN) { $env:GITLAB_DEPLOY_TOKEN.Trim() } else { "" }
+
+          if (-not $repoUrl -or -not $deployUser -or -not $deployToken) {
             throw "Missing required secrets: GITLAB_REPO_URL, GITLAB_DEPLOY_USER, GITLAB_DEPLOY_TOKEN"
           }
 
-          $pair = "$($env:GITLAB_DEPLOY_USER):$($env:GITLAB_DEPLOY_TOKEN)"
+          $env:GIT_TERMINAL_PROMPT = "0"
+          $pair = "${deployUser}:${deployToken}"
           $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pair))
+          Write-Host "::add-mask::$deployToken"
           Write-Host "::add-mask::$basic"
 
-          git -c "http.extraheader=Authorization: Basic $basic" clone --depth 1 --branch "$env:SOURCE_REF" "$env:GITLAB_REPO_URL" src
+          git -c credential.helper= -c "http.extraheader=Authorization: Basic $basic" clone --depth 1 --branch "$env:SOURCE_REF" "$repoUrl" src
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
