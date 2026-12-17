@@ -77,13 +77,31 @@ jobs:
             throw "Missing required secrets: GITLAB_REPO_URL, GITLAB_DEPLOY_USER, GITLAB_DEPLOY_TOKEN"
           }
 
-          $env:GIT_TERMINAL_PROMPT = "0"
-          $pair = "${deployUser}:${deployToken}"
-          $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pair))
-          Write-Host "::add-mask::$deployToken"
-          Write-Host "::add-mask::$basic"
+          $tokenType = if ($deployToken.StartsWith("gldt-")) { "gldt-" } elseif ($deployToken.StartsWith("glpat-")) { "glpat-" } else { "other" }
+          Write-Host ("Auth diagnostics: user_len={0}, user_deploy_fmt={1}, user_eq_token_name={2}, user_has_quotes_or_angles={3}, token_len={4}, token_type={5}, token_has_quotes_or_angles={6}, repo_host={7}" -f `
+            $deployUser.Length, `
+            ($deployUser -match '^gitlab\+deploy-token-\d+$'), `
+            ($deployUser -eq 'github-actions-release'), `
+            ($deployUser -match '[<>"'']'), `
+            $deployToken.Length, `
+            $tokenType, `
+            ($deployToken -match '[<>"'']'), `
+            ([Uri]$repoUrl).Host)
 
-          git -c credential.helper= -c "http.extraheader=Authorization: Basic $basic" clone --depth 1 --branch "$env:SOURCE_REF" "$repoUrl" src
+          $hostAndPath = $repoUrl -replace '^https?://', ''
+          $escUser = [Uri]::EscapeDataString($deployUser)
+          $escToken = [Uri]::EscapeDataString($deployToken)
+          $authUrl = "https://${escUser}:${escToken}@${hostAndPath}"
+
+          $env:GIT_TERMINAL_PROMPT = "0"
+          Write-Host "::add-mask::$deployUser"
+          Write-Host "::add-mask::$deployToken"
+          Write-Host "::add-mask::$escUser"
+          Write-Host "::add-mask::$escToken"
+          Write-Host "::add-mask::$authUrl"
+
+          git -c credential.helper= clone --depth 1 --branch "$env:SOURCE_REF" "$authUrl" src
+          git -C src remote set-url origin "$repoUrl"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
