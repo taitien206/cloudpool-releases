@@ -1,0 +1,180 @@
+name: Build & Publish Windows Release (from GitLab)
+
+on:
+  repository_dispatch:
+    types: [build-windows-release]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: GitLab tag or branch to build (e.g. v0.1.0 or main)
+        required: true
+        default: main
+        type: string
+      tag:
+        description: GitHub Release tag (defaults to ref if omitted)
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: Mark GitHub Release as prerelease
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.event.client_payload.tag || inputs.tag || inputs.ref || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Resolve release parameters
+        id: params
+        env:
+          PAYLOAD_REF: ${{ github.event.client_payload.ref }}
+          PAYLOAD_TAG: ${{ github.event.client_payload.tag }}
+          PAYLOAD_SHA: ${{ github.event.client_payload.sha }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $sourceRef = if ($env:PAYLOAD_REF) { $env:PAYLOAD_REF } else { $env:INPUT_REF }
+          $releaseTag = if ($env:PAYLOAD_TAG) { $env:PAYLOAD_TAG } elseif ($env:INPUT_TAG) { $env:INPUT_TAG } else { $sourceRef }
+          $sourceSha = if ($env:PAYLOAD_SHA) { $env:PAYLOAD_SHA } else { "" }
+          $isPrerelease = ($env:INPUT_PRERELEASE -eq "true") -or ($releaseTag -match "-")
+
+          if (-not $sourceRef -or $sourceRef -notmatch '^[A-Za-z0-9._/-]+$') {
+            throw "Invalid source ref: $sourceRef"
+          }
+          if (-not $releaseTag -or $releaseTag -notmatch '^[A-Za-z0-9._-]+$') {
+            throw "Invalid release tag: $releaseTag"
+          }
+
+          "source_ref=$sourceRef" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "release_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "source_sha=$sourceSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$($isPrerelease.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Clone private GitLab source
+        env:
+          GITLAB_REPO_URL: ${{ secrets.GITLAB_REPO_URL }}
+          GITLAB_DEPLOY_USER: ${{ secrets.GITLAB_DEPLOY_USER }}
+          GITLAB_DEPLOY_TOKEN: ${{ secrets.GITLAB_DEPLOY_TOKEN }}
+          SOURCE_REF: ${{ steps.params.outputs.source_ref }}
+        run: |
+          if (-not $env:GITLAB_REPO_URL -or -not $env:GITLAB_DEPLOY_USER -or -not $env:GITLAB_DEPLOY_TOKEN) {
+            throw "Missing required secrets: GITLAB_REPO_URL, GITLAB_DEPLOY_USER, GITLAB_DEPLOY_TOKEN"
+          }
+
+          $pair = "$($env:GITLAB_DEPLOY_USER):$($env:GITLAB_DEPLOY_TOKEN)"
+          $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pair))
+          Write-Host "::add-mask::$basic"
+
+          git -c "http.extraheader=Authorization: Basic $basic" clone --depth 1 --branch "$env:SOURCE_REF" "$env:GITLAB_REPO_URL" src
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: src/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src/src-tauri -> target
+
+      - name: Install frontend dependencies
+        working-directory: src
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows installers (NSIS .exe & WiX .msi)
+        working-directory: src
+        run: pnpm build:win:x64 -- --ci
+
+      - name: Collect installers and generate SHA256SUMS
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $bundleRoot = "src/src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
+          $installers = Get-ChildItem -Path $bundleRoot -Recurse -File -Include *.exe,*.msi
+          if (-not $installers -or $installers.Count -eq 0) {
+            throw "No .exe or .msi installers found under $bundleRoot"
+          }
+
+          $hashes = @()
+          foreach ($file in $installers) {
+            $safeName = $file.Name -replace ' ', '-'
+            $dest = Join-Path "release-assets" $safeName
+            Copy-Item -Path $file.FullName -Destination $dest -Force
+            $sha = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToLower()
+            $hashes += "$sha  $safeName"
+          }
+
+          $hashes | Out-File -FilePath "release-assets/SHA256SUMS.txt" -Encoding ascii
+          Get-ChildItem release-assets | Format-Table Name, Length
+
+      - name: Remove cloned source before publishing
+        if: always()
+        run: |
+          if (Test-Path src) {
+            Remove-Item -Recurse -Force src
+          }
+
+      - name: Publish public GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.params.outputs.release_tag }}
+          SOURCE_REF: ${{ steps.params.outputs.source_ref }}
+          SOURCE_SHA: ${{ steps.params.outputs.source_sha }}
+          IS_PRERELEASE: ${{ steps.params.outputs.prerelease }}
+        run: |
+          $assets = Get-ChildItem -Path release-assets -File | ForEach-Object { $_.FullName }
+          $repo = $env:GITHUB_REPOSITORY
+          $notes = @(
+            "Automated Windows build for CloudPool Desktop ``$env:RELEASE_TAG`` (source ref: ``$env:SOURCE_REF``).",
+            "",
+            "### Microsoft Store (Win32 Installer) Info",
+            "- **NSIS (.exe) silent install switch:** ``/S``",
+            "- **WiX (.msi) silent install switch:** ``/quiet``",
+            "- Direct HTTPS asset URLs are available below under **Assets**."
+          )
+          if ($env:SOURCE_SHA) {
+            $notes += "- Source commit: ``$env:SOURCE_SHA``"
+          }
+          $notesPath = "release-notes.md"
+          $notes -join "`n" | Out-File -FilePath $notesPath -Encoding utf8
+
+          gh release view "$env:RELEASE_TAG" --repo "$repo" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:RELEASE_TAG" @assets --repo "$repo" --clobber
+            gh release edit "$env:RELEASE_TAG" --repo "$repo" --notes-file "$notesPath"
+          } else {
+            $args = @(
+              "release", "create", "$env:RELEASE_TAG",
+              "--repo", "$repo",
+              "--title", "CloudPool Desktop $env:RELEASE_TAG",
+              "--notes-file", "$notesPath"
+            )
+            if ($env:IS_PRERELEASE -eq "true") {
+              $args += "--prerelease"
+            }
+            $args += $assets
+            & gh @args
+          }
