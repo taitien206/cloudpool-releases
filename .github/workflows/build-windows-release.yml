@@ -131,9 +131,14 @@ jobs:
 
       - name: Build Windows installers (NSIS .exe & WiX .msi)
         working-directory: src
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm build:win:x64 -- --ci
 
-      - name: Collect installers and generate SHA256SUMS
+      - name: Collect installers, updater signatures and latest.json
+        env:
+          RELEASE_TAG: ${{ steps.params.outputs.release_tag }}
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           $bundleRoot = "src/src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
@@ -149,9 +154,40 @@ jobs:
             Copy-Item -Path $file.FullName -Destination $dest -Force
             $sha = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToLower()
             $hashes += "$sha  $safeName"
+
+            $sigSource = "$($file.FullName).sig"
+            if (Test-Path $sigSource) {
+              Copy-Item -Path $sigSource -Destination (Join-Path "release-assets" "$safeName.sig") -Force
+            }
           }
 
           $hashes | Out-File -FilePath "release-assets/SHA256SUMS.txt" -Encoding ascii
+
+          $primarySig = Get-ChildItem -Path "release-assets" -File -Filter "*-setup.exe.sig" | Select-Object -First 1
+          if (-not $primarySig) {
+            $primarySig = Get-ChildItem -Path "release-assets" -File -Filter "*.exe.sig" | Select-Object -First 1
+          }
+          if (-not $primarySig) {
+            $primarySig = Get-ChildItem -Path "release-assets" -File -Filter "*.msi.sig" | Select-Object -First 1
+          }
+
+          if ($primarySig) {
+            $assetName = $primarySig.Name -replace '\.sig$', ''
+            $sigContent = (Get-Content -Raw -Path $primarySig.FullName).Trim()
+            $manifest = [ordered]@{
+              version = ($env:RELEASE_TAG -replace '^[vV]', '')
+              notes = "CloudPool Desktop $($env:RELEASE_TAG) Windows release."
+              pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = @{
+                "windows-x86_64" = @{
+                  signature = $sigContent
+                  url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:RELEASE_TAG)/$assetName"
+                }
+              }
+            }
+            $manifest | ConvertTo-Json -Depth 4 | Out-File -FilePath "release-assets/latest.json" -Encoding utf8
+          }
+
           Get-ChildItem release-assets | Format-Table Name, Length
 
       - name: Remove cloned source before publishing
