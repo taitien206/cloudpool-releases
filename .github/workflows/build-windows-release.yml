@@ -211,6 +211,8 @@ jobs:
             "Automated Windows build for CloudPool Desktop ``$env:RELEASE_TAG`` (source ref: ``$env:SOURCE_REF``).",
             "",
             "### Microsoft Store (Win32 Installer) Info",
+            "- **Publisher:** Workdax (https://workdax.com/)",
+            "- **Privacy Policy:** https://github.com/taitien206/cloudpool-releases/blob/main/PRIVACY.md",
             "- **NSIS (.exe) silent install switch:** ``/S``",
             "- **WiX (.msi) silent install switch:** ``/quiet``",
             "- Direct HTTPS asset URLs are available below under **Assets**."
