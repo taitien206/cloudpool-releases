@@ -53,7 +53,7 @@ When you optionally connect a Private Telegram Channel vault (`grammers` MTProto
 
 - **GitHub / Standalone Win32 Builds:** If installed outside Microsoft Store MSIX packaging, CloudWorkdax performs read-only version checks against `https://github.com/taitien206/cloudpool-releases/releases/latest/download/latest.json` (and GitHub Releases API fallback) without sending personal identifiers. Updates download only when signed with the publisher's Ed25519 key and initiated by you.
 - **Microsoft Store (MSIX) Builds:** When running inside a Microsoft Store MSIX package (`C:\Program Files\WindowsApps\...`), in-app self-updating is automatically disabled and updates are delivered exclusively through the Microsoft Store.
-- **Voluntary Donations:** CloudWorkdax is 100% free and non-commercial with no locked features. Optional support links open in your external web browser or display voluntary transfer instructions processed externally by Workdax or third-party donation platforms, never through Microsoft or inside the app without your action.
+- **Voluntary Donations:** CloudWorkdax is 100% free and non-commercial with no locked features. Optional support links open in your external web browser, and optional VietQR transfers use a random anonymous `CWX` installation reference code (`SEVQR CWX...`) derived from `installId` solely to count aggregate conversions and display a thank-you confirmation. No donor name, bank account number, or IP address is ever stored in our database. All voluntary donations are processed externally by Workdax or third-party payment platforms, never through Microsoft.
 
 ---
 
