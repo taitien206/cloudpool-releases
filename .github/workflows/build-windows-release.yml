@@ -137,6 +137,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm build:win:x64 -- --ci
 
+      - name: Package Microsoft Store MSIX (.msix & .msixupload)
+        working-directory: src
+        env:
+          RELEASE_TAG: ${{ steps.params.outputs.release_tag }}
+        run: |
+          $exePath = "src-tauri/target/x86_64-pc-windows-msvc/release/cloud-pool-app.exe"
+          pwsh -File scripts/package-msix.ps1 -Version "$env:RELEASE_TAG" -ExePath $exePath -OutputDir "../release-assets"
+
       - name: Collect installers, updater signatures and latest.json
         env:
           RELEASE_TAG: ${{ steps.params.outputs.release_tag }}
@@ -160,6 +168,12 @@ jobs:
             if (Test-Path $sigSource) {
               Copy-Item -Path $sigSource -Destination (Join-Path "release-assets" "$safeName.sig") -Force
             }
+          }
+
+          $msixFiles = Get-ChildItem -Path "release-assets" -File -Include *.msix,*.msixupload
+          foreach ($msix in $msixFiles) {
+            $sha = (Get-FileHash -Path $msix.FullName -Algorithm SHA256).Hash.ToLower()
+            $hashes += "$sha  $($msix.Name)"
           }
 
           $hashes | Out-File -FilePath "release-assets/SHA256SUMS.txt" -Encoding ascii
