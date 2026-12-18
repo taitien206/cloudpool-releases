@@ -132,6 +132,7 @@ jobs:
       - name: Build Windows installers (NSIS .exe & WiX .msi)
         working-directory: src
         env:
+          CLOUDPOOL_STATS_ENDPOINT: ${{ vars.CLOUDPOOL_STATS_ENDPOINT }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm build:win:x64 -- --ci
@@ -176,7 +177,7 @@ jobs:
             $sigContent = (Get-Content -Raw -Path $primarySig.FullName).Trim()
             $manifest = [ordered]@{
               version = ($env:RELEASE_TAG -replace '^[vV]', '')
-              notes = "CloudPool Desktop $($env:RELEASE_TAG) Windows release."
+              notes = "CloudWorkdax $($env:RELEASE_TAG) Windows release."
               pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
               platforms = @{
                 "windows-x86_64" = @{
@@ -208,10 +209,11 @@ jobs:
           $assets = Get-ChildItem -Path release-assets -File | ForEach-Object { $_.FullName }
           $repo = $env:GITHUB_REPOSITORY
           $notes = @(
-            "Automated Windows build for CloudPool Desktop ``$env:RELEASE_TAG`` (source ref: ``$env:SOURCE_REF``).",
+            "Automated Windows build for CloudWorkdax ``$env:RELEASE_TAG`` (source ref: ``$env:SOURCE_REF``).",
             "",
             "### Microsoft Store (Win32 Installer) Info",
-            "- **Publisher:** Workdax (https://workdax.com/)",
+            "- **App Name / Store ID:** CloudWorkdax (``9P16LCC30FS1``)",
+            "- **Publisher:** taitien / Workdax (https://workdax.com/)",
             "- **Privacy Policy:** https://github.com/taitien206/cloudpool-releases/blob/main/PRIVACY.md",
             "- **NSIS (.exe) silent install switch:** ``/S``",
             "- **WiX (.msi) silent install switch:** ``/quiet``",
@@ -231,7 +233,7 @@ jobs:
             $args = @(
               "release", "create", "$env:RELEASE_TAG",
               "--repo", "$repo",
-              "--title", "CloudPool Desktop $env:RELEASE_TAG",
+              "--title", "CloudWorkdax $env:RELEASE_TAG",
               "--notes-file", "$notesPath"
             )
             if ($env:IS_PRERELEASE -eq "true") {
